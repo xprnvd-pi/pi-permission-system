@@ -6,13 +6,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   sync:
     # Copy the package out of the upstream monorepo at its latest release
-    # tag, apply pd's overlay, scan the result, and hand it to the publish job
-    # in ci.yml.
+    # tag, apply pd's overlay, and open a pull request. Nothing lands on the
+    # default branch from this workflow: the pull request must clear CodeQL,
+    # dependency-review, Socket and CodeRabbit, and an agent merges it after
+    # reviewing the diff. Publishing is dispatched separately after the merge
+    # (see ci.yml).
     #
     # The tag, not upstream's main: upstream bumps the version in a release
     # commit, so main can carry unreleased work under an already released
@@ -25,13 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      security-events: write
+      pull-requests: write
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          # A PAT-authored branch and PR triggers CI, CodeQL and the review
+          # apps. PRs and pushes made with GITHUB_TOKEN trigger nothing.
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
       - name: Set the commit identity
         run: |
           git config user.name "xprnvd"
@@ -60,8 +66,27 @@ jobs:
             echo "upstream=behind" >> "$GITHUB_OUTPUT"
             echo "new upstream release: $tag (was $current)" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Copy the package out of the monorepo
+      - name: Check for an existing pull request
+        id: existing
         if: steps.tag.outputs.upstream == 'behind'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+        run: |
+          branch="sync/upstream-${{ steps.tag.outputs.tag }}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          number="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+          if [ -n "$number" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "pull request #$number already open for $branch" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create the sync branch
+        if: steps.tag.outputs.upstream == 'behind' && steps.existing.outputs.skip != 'true'
+        run: |
+          git checkout -B "${{ steps.existing.outputs.branch }}" HEAD
+      - name: Copy the package out of the monorepo
+        if: steps.tag.outputs.upstream == 'behind' && steps.existing.outputs.skip != 'true'
         run: |
           rm -rf /tmp/upstream-package
           mkdir -p /tmp/upstream-package
@@ -74,7 +99,7 @@ jobs:
           cp -a /tmp/upstream-package/packages/pi-permission-system/. .
           rm -rf .pi
       - name: Check the copy against the upstream release
-        if: steps.tag.outputs.upstream == 'behind'
+        if: steps.tag.outputs.upstream == 'behind' && steps.existing.outputs.skip != 'true'
         run: |
           # The published package must be upstream's released code. The overlay
           # may change the manifest and the tooling files, never the source
@@ -88,7 +113,7 @@ jobs:
           done
           echo "the source matches upstream ${{ steps.tag.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Apply the pd overlay
-        if: steps.tag.outputs.upstream == 'behind'
+        if: steps.tag.outputs.upstream == 'behind' && steps.existing.outputs.skip != 'true'
         run: |
           # The upstream manifest assumes the monorepo: pnpm workspace
           # catalogs, a base tsconfig one directory up, an eslint config at
@@ -107,29 +132,46 @@ jobs:
           if ! git diff --quiet -- package.json; then
             npm install --package-lock-only --no-audit --no-fund
           fi
-      - name: Commit the sync
-        if: steps.tag.outputs.upstream == 'behind'
+      - name: Commit and push the sync branch
+        if: steps.tag.outputs.upstream == 'behind' && steps.existing.outputs.skip != 'true'
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::SYNC_TOKEN secret is not configured. Add a fine-grained PAT (Contents, Pull requests, Workflows write) as the repository secret. Refusing to open an unchecked pull request with GITHUB_TOKEN."
+            exit 1
+          fi
           git add -A
           if git diff --cached --quiet; then
             echo "already at ${{ steps.tag.outputs.tag }}"
             exit 0
           fi
           git commit -m "Sync permission system from upstream ${{ steps.tag.outputs.tag }}"
-          git push origin "HEAD:${{ github.event.repository.default_branch }}"
-      # The commit was pushed with GITHUB_TOKEN, which does not trigger other
-      # workflows, so code scanning runs here on the synced tree.
-      - uses: github/codeql-action/init@v4
-        if: steps.tag.outputs.upstream == 'behind'
-        with:
-          language: javascript-typescript
-          queries: security-and-quality
-      - uses: github/codeql-action/analyze@v4
-        if: steps.tag.outputs.upstream == 'behind'
-      - name: Hand the synced tree to the publish job
-        if: steps.tag.outputs.upstream == 'behind'
+          branch="${{ steps.existing.outputs.branch }}"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1; then
+            # A previous run may have pushed this branch without opening a PR;
+            # refresh it instead of failing with a non-fast-forward rejection.
+            git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            git push --force-with-lease="refs/heads/$branch" origin "HEAD:refs/heads/$branch"
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+      - name: Open a pull request
+        if: steps.tag.outputs.upstream == 'behind' && steps.existing.outputs.skip != 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" \
-            -f event_type=publish-extension
+          branch="${{ steps.existing.outputs.branch }}"
+          cat > /tmp/pr-body.md <<PRBODY
+          Automated upstream sync. Do not merge until the diff has been
+          security-reviewed (manifest, lockfile, lifecycle scripts, new
+          network or execution surface) and the required checks pass.
+
+          - Previous upstream tag: ${{ steps.tag.outputs.previous }}
+          - New upstream tag: ${{ steps.tag.outputs.tag }}
+          - After merging, dispatch publish per the workspace release
+            procedure (workflow_dispatch on ci.yml).
+          PRBODY
+          gh pr create --base main --head "$branch" \
+            --title "Sync upstream release ${{ steps.tag.outputs.tag }}" \
+            --body-file /tmp/pr-body.md
