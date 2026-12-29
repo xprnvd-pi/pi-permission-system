@@ -16,7 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const MANIFEST = "package.json";
 const PACKAGE = "@xprnvd/pi-permission-system";
-const REPOSITORY = "https://github.com/xprnvd/pi-permission-system";
+const REPOSITORY = "https://github.com/xprnvd-pi/pi-permission-system";
 
 // The monorepo's pnpm-workspace.yaml catalog, resolved to concrete versions.
 // Values as of upstream pi-permission-system-v51.1.1: upstream added
