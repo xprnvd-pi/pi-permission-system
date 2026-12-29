@@ -63,11 +63,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xprnvd/pi-permission-system.git"
+    "url": "git+https://github.com/xprnvd-pi/pi-permission-system.git"
   },
-  "homepage": "https://github.com/xprnvd/pi-permission-system",
+  "homepage": "https://github.com/xprnvd-pi/pi-permission-system",
   "bugs": {
-    "url": "https://github.com/xprnvd/pi-permission-system/issues"
+    "url": "https://github.com/xprnvd-pi/pi-permission-system/issues"
   },
   "engines": {
     "node": ">=22"
