@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [58.1.3](https://github.com/gotgenes/pi-packages/compare/pi-permission-system-v58.1.2...pi-permission-system-v58.1.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **pi-permission-system:** check an unquoted $HOME against the path rules ([#1209](https://github.com/gotgenes/pi-packages/issues/1209)) ([2c4cfe3](https://github.com/gotgenes/pi-packages/commit/2c4cfe3d6acdace90d679314a2716b3c777a7ed3)), closes [#1209](https://github.com/gotgenes/pi-packages/issues/1209)
+
+### Documentation
+
+* **pi-permission-system:** drop the bare $HOME gap from the known limits ([#1209](https://github.com/gotgenes/pi-packages/issues/1209)) ([10c1447](https://github.com/gotgenes/pi-packages/commit/10c14476ebaae64bbfb959c6133bd398d8eec85e))
+
+## [58.1.2](https://github.com/gotgenes/pi-packages/compare/pi-permission-system-v58.1.1...pi-permission-system-v58.1.2) (2026-12-31)
+
+
+### Documentation
+
+* **pi-permission-system:** record that reading paths from bash is best-effort and frozen ([#1240](https://github.com/gotgenes/pi-packages/issues/1240)) ([fae5f6e](https://github.com/gotgenes/pi-packages/commit/fae5f6e3e1e7ed0f5fa28114b64cc59cc8fc3aab))
+* **pi-permission-system:** say what bash path rules do not catch ([#1240](https://github.com/gotgenes/pi-packages/issues/1240)) ([8fb1173](https://github.com/gotgenes/pi-packages/commit/8fb117339002dd0d919165a9b87dbc9639489e99))
+* **pi-permission-system:** list more bash paths the rules miss, wildcards and braces included ([#1240](https://github.com/gotgenes/pi-packages/issues/1240)) ([f260bfe](https://github.com/gotgenes/pi-packages/commit/f260bfec98ca90b613a795add7b32847116761b7))
+* **pi-permission-system:** correct what the brace and cd limits say ([#1240](https://github.com/gotgenes/pi-packages/issues/1240)) ([2bb2734](https://github.com/gotgenes/pi-packages/commit/2bb2734371a1b6118c94a12eda2920937d14ce80))
+* **pi-permission-system:** claim only the brace cases that were run ([#1240](https://github.com/gotgenes/pi-packages/issues/1240)) ([f727bbb](https://github.com/gotgenes/pi-packages/commit/f727bbb33b208235bbb95f5c3e7bd49bd447ea91))
+
 ## [58.1.1](https://github.com/gotgenes/pi-packages/compare/pi-permission-system-v58.1.0...pi-permission-system-v58.1.1) (2026-12-27)
 
 
