@@ -165,6 +165,7 @@ describe("BashProgram", () => {
         ['export HOME=/etc; cat "$HOME/shadow"', "a declaration"],
         ['unset HOME; cat "$HOME/shadow"', "unset, which empties it"],
         ['cat "$HOME/shadow"; HOME=/etc', "an assignment after the reference"],
+        ["HOME=/etc; ls $HOME", "an unquoted reference on its own"],
         ['PWD=/; cat "$PWD/../shadow"', "an assignment to PWD"],
         [
           "HOME=/etc; cat ~/shadow",
@@ -639,6 +640,13 @@ describe("BashProgram", () => {
         ).toEqual([homedir()]);
       });
 
+      it.each(["ls $HOME", "ls ${HOME}"])(
+        "flags a bare unquoted reference (%s)",
+        async (command) => {
+          expect(await externalValuesOf(command)).toEqual([homedir()]);
+        },
+      );
+
       it("flags ${HOME}/…", async () => {
         const program = await BashProgram.parse(
           'ls "${HOME}/somewhere"',
@@ -699,6 +707,25 @@ describe("BashProgram", () => {
         expect(
           program.externalAccesses().map(({ path }) => path.value()),
         ).toEqual(["/etc", "/etc/passwd"]);
+      });
+
+      it("resolves a bare unquoted $PWD to the cd-folded base", async () => {
+        const program = await BashProgram.parse(
+          "cd /etc && ls $PWD",
+          normalizer,
+        );
+        // The `cd` target alone would be recorded as a verbatim path; the mark
+        // is the reference naming the same directory by a relative spelling.
+        expect(
+          program.externalAccesses().map(({ path, unlocated }) => ({
+            path: path.value(),
+            unlocated,
+          })),
+        ).toEqual([{ path: "/etc", unlocated: "not-verbatim" }]);
+      });
+
+      it("does not flag a bare unquoted $PWD under an unknown effective base", async () => {
+        expect(await externalValuesOf('cd "$D" && ls $PWD')).toEqual([]);
       });
 
       it("does not flag a $PWD token that stays inside the working directory", async () => {
@@ -985,6 +1012,25 @@ describe("BashProgram", () => {
           normalizer,
         );
         expect(program.externalAccesses()).toHaveLength(0);
+      });
+
+      describe("a cd given an option", () => {
+        it.each([
+          "-P",
+          "-L",
+          "-e",
+          "-PL",
+          "-P -L",
+          '"-P"',
+          "'-P'",
+          "-P --",
+          '"--"',
+          "2>/dev/null -P",
+        ])("moves to the directory after it (%s)", async (option) => {
+          expect(
+            await externalValuesOf(`cd ${option} /etc && cat ./passwd`),
+          ).toEqual(["/etc", "/etc/passwd"]);
+        });
       });
     });
 
@@ -1372,6 +1418,7 @@ describe("BashProgram", () => {
         'cd "${HOME}/work"',
         'cd $HOME"/work"',
         "cd -- ~/work",
+        "cd -P ~/work",
         "cd 2>/dev/null ~/work",
       ])("resolves a traversal beneath home after `%s`", async (cd) => {
         expect(await externalValuesOf(`${cd} && cat ../notes.txt`)).toEqual([
@@ -1387,6 +1434,7 @@ describe("BashProgram", () => {
         "cd ${HOME}",
         "cd",
         "cd --",
+        "cd -P",
         "cd 2>/dev/null",
         "cd >/dev/null 2>&1",
       ])("resolves a traversal out of home after `%s`", async (cd) => {
@@ -1408,9 +1456,14 @@ describe("BashProgram", () => {
         expect(performance.now() - started).toBeLessThan(1000);
       });
 
-      it("folds a directory named like the end of the options", async () => {
-        expect(await externalValuesOf("cd -- -- && cat ../n")).toEqual([]);
-      });
+      it.each(["--", "-P", "-x"])(
+        "folds a directory named like an option after `--` (%s)",
+        async (name) => {
+          expect(await externalValuesOf(`cd -- ${name} && cat ../n`)).toEqual(
+            [],
+          );
+        },
+      );
 
       it("folds a target that is a plain number", async () => {
         expect(await externalValuesOf("cd 2024 && cat ../n")).toEqual([]);
@@ -1440,7 +1493,19 @@ describe("BashProgram", () => {
           ["the previous directory ahead of a redirect", "- 2>/dev/null"],
           ["the previous directory ahead of `2>&1`", "-- - 2>&1"],
           ["the previous directory ahead of a home target", "- 2>/dev/null ~"],
+          ["the previous directory, quoted", '"-"'],
+          ["the previous directory after an option", "-P -"],
+          [
+            "the previous directory after an option, ahead of a redirect",
+            "-P - 2>/dev/null",
+          ],
           ["an option quoted in part", '-"P"'],
+          ["an option cd does not have", "-x sub"],
+          ["an option cd does not have beside one it has", "-Px sub"],
+          ["an option cd does not have after one it has", "-P -x sub"],
+          ["the extended-attributes option", "-@ sub"],
+          ["a long option", "--help"],
+          ["an option running into its directory", "-P/etc"],
           ["a descriptor the grammar reads as a target", "0</dev/null /etc"],
           ["a descriptor ahead of a home target", "0</dev/null ~root"],
           ["an escaped space after a redirect", "2>/dev/null \\ "],
@@ -1531,14 +1596,18 @@ describe("BashProgram", () => {
           ]);
         });
 
-        it.each(["cd && cat id_rsa", "cd $HOME && cat id_rsa"])(
-          "is projected by `%s`",
-          async (command) => {
-            expect(await externalValuesOf(command)).toEqual([
-              join(home, "id_rsa"),
-            ]);
-          },
-        );
+        it("is projected with the home directory after `cd $HOME`", async () => {
+          expect(await externalValuesOf("cd $HOME && cat id_rsa")).toEqual([
+            home,
+            join(home, "id_rsa"),
+          ]);
+        });
+
+        it("is projected alone after a bare `cd`", async () => {
+          expect(await externalValuesOf("cd && cat id_rsa")).toEqual([
+            join(home, "id_rsa"),
+          ]);
+        });
       });
 
       describe("on a win32 host", () => {

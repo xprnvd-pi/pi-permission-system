@@ -611,6 +611,8 @@ export class BashPathResolver {
    *   of the target than the tree does ({@link settledTarget}).
    * - `cd "$DIR"` / `cd $(…)` / `cd "$PWD"` / `cd -` / `cd ~user` / `cd ~/a*`,
    *   a target the source does not settle → unknown.
+   * - `-L`, `-P`, and `-e` ahead of the target are skipped; any other option
+   *   (`cd -@ x`, `cd -P/etc`) → unknown.
    *
    * The target's platform/MSYS interpretation is delegated to the
    * {@link PathNormalizer}; this method owns only the base-folding state.
@@ -621,7 +623,9 @@ export class BashPathResolver {
     walk: PathWalk,
   ): EffectiveBase {
     if (extractCommandName(commandNode, this.words) !== "cd") return base;
-    const operand = cdOperand(commandNode);
+    const argument = cdArgument(commandNode);
+    if (argument.kind === "unread-option") return UNKNOWN_BASE;
+    const { operand } = argument;
     const target =
       (operand && literalTextOf(operand)) ??
       this.settledTarget(commandNode, operand, walk);
@@ -1207,32 +1211,53 @@ function recordExternal(
   };
 }
 
+/** What a `cd` is told: where to go, or an option that hides it. */
+type CdArgument =
+  | { readonly kind: "operand"; readonly operand: TSNode | null }
+  | { readonly kind: "unread-option" };
+
+/** `-L`, `-P`, and `-e`, alone or clustered. */
+const CD_OPTIONS = /^-[LPe]+$/;
+
 /**
- * The argument a `cd` command moves to, or `null` when it is given none.
+ * The argument a `cd` command moves to, past its options, with a `null`
+ * operand when it is given none.
+ */
+function cdArgument(commandNode: TSNode): CdArgument {
+  const words = cdArguments(commandNode);
+  for (const [index, word] of words.entries()) {
+    const text = literalTextOf(word);
+    // The argument after the end of the options is the target, `-P` included.
+    if (text === "--") {
+      return { kind: "operand", operand: words.at(index + 1) ?? null };
+    }
+    if (!text?.startsWith("-")) return { kind: "operand", operand: word };
+    if (!CD_OPTIONS.test(text)) return { kind: "unread-option" };
+  }
+  return { kind: "operand", operand: null };
+}
+
+/**
+ * The arguments a `cd` command is given, in order.
  *
  * An unnamed node counts as an argument: the grammar reads a lone `$` as one,
  * and `cd $` is not a bare `cd`.
  */
-function cdOperand(commandNode: TSNode): TSNode | null {
-  let optionsEnded = false;
+function cdArguments(commandNode: TSNode): TSNode[] {
+  const words: TSNode[] = [];
   for (let i = 0; i < commandNode.childCount; i++) {
     const child = commandNode.child(i);
     if (!child) continue;
     if (COMMAND_PREFIX_TYPES.has(child.type)) continue;
-    // A redirect is not cd's operand, wherever it sits (`2>/dev/null cd a`).
+    // A redirect is not cd's argument, wherever it sits (`2>/dev/null cd a`).
     if (REDIRECT_NODE_TYPES.has(child.type)) continue;
-    // Skip the `--` end-of-flags marker; the next argument is the target.
-    if (!optionsEnded && child.type === "word" && child.text === "--") {
-      optionsEnded = true;
-      continue;
-    }
     // `$"…"` is a string bash may translate; the grammar splits its `$` off.
     if (child.type === "$" && opensStringAt(commandNode.child(i + 1), child)) {
       continue;
     }
-    return child;
+    words.push(child);
   }
-  return null;
+  return words;
 }
 
 /** Whether `next` is a word that opens with a `"` right where `node` ends. */

@@ -42,7 +42,7 @@ If your OpenCode config uses these features, the equivalent works in this extens
 | -------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Default fallback           | `"*": "allow"` (permissive)                                          | `"*": "ask"` (least privilege)                                                                                                                        |
 | `.env` file protection     | Built-in `read` rules deny/ask `.env` files                          | No built-in rules; user configures with the cross-cutting `path` surface or per-tool path patterns (see [porting guide](#porting-an-opencode-config)) |
-| Cross-cutting `path` gate  | No equivalent — `.env` protection is per-tool only                   | `path` surface denies/asks across all tools and bash at once; a `path` deny cannot be overridden by a per-tool allow                                  |
+| Cross-cutting `path` gate  | No equivalent — `.env` protection is per-tool only                   | `path` surface denies/asks across all tools at once, and bash on a best-effort basis; a `path` deny cannot be overridden by a per-tool allow          |
 | OpenCode-only surfaces     | `lsp`, `question`, `webfetch`, `websearch`, `todowrite`, `doom_loop` | Not applicable — Pi does not expose these tools or events                                                                                             |
 | File mutation surfaces     | `edit` covers `edit`, `write`, `apply_patch`                         | Separate `write` and `edit` surfaces                                                                                                                  |
 | Search/discovery surfaces  | `glob`, `grep`, `list`                                               | `find`, `grep`, `ls` (Pi tool names)                                                                                                                  |
@@ -183,7 +183,7 @@ The result is broader coverage (paths detected in any command, not just a curate
 3. **Rename search surfaces**: `glob` → `find`, `list` → `ls`.
 
 4. **Add `.env` rules manually** if you relied on OpenCode's built-in protection.
-   The `path` surface is the recommended approach — it covers all tools and bash in one rule:
+   The `path` surface is the recommended approach — it covers all tools in one rule, and bash on a best-effort basis (see [Known limits](known-limits.md)):
 
     ```jsonc
     {
